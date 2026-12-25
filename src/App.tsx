@@ -1,0 +1,299 @@
+/**
+ * Star Fox All-Range Mode 3D - Main Application
+ * WebGL Three.js aerial dogfight combat with WorldChain Web3 simulation
+ */
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { GameMode, GameState, PlayerStats, ShipParticipant } from './types';
+import { GameEngine } from './game/GameEngine';
+import { MainMenu } from './components/MainMenu';
+import { HUD } from './components/HUD';
+import { Web3Modal } from './components/Web3Modal';
+import { GameOverModal } from './components/GameOverModal';
+import { soundManager } from './game/audio';
+import { MiniKit } from '@worldcoin/minikit-js';
+
+const initialStats: PlayerStats = {
+  shields: 100,
+  maxShields: 100,
+  boostEnergy: 100,
+  maxBoostEnergy: 100,
+  kills: 0,
+  rank: 1,
+  isBoosting: false,
+  isBraking: false,
+  alertBoundary: false,
+  boundaryDistanceRatio: 0,
+  currentManeuver: 'NONE',
+  maneuverProgress: 0,
+  speed: 55,
+};
+
+export default function App() {
+  const [gameState, setGameState] = useState<GameState>('MENU');
+  const [mode, setMode] = useState<GameMode>('TRAINING');
+  const [stats, setStats] = useState<PlayerStats>(initialStats);
+  const [participants, setParticipants] = useState<ShipParticipant[]>([]);
+  const [gameResult, setGameResult] = useState<{ won: boolean; rank: number; kills: number }>({
+    won: false,
+    rank: 1,
+    kills: 0,
+  });
+
+  // WorldChain WLD Wallet Balance
+  const [walletBalance, setWalletBalance] = useState<number>(() => {
+    const saved = localStorage.getItem('wld_wallet_balance');
+    return saved ? parseFloat(saved) : 10.0;
+  });
+
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+
+  // Keyboard input tracking
+  const keysPressed = useRef<{ [key: string]: boolean }>({});
+
+  const saveWalletBalance = (newBal: number) => {
+    const rounded = Math.round(newBal * 100) / 100;
+    setWalletBalance(rounded);
+    localStorage.setItem('wld_wallet_balance', rounded.toString());
+  };
+
+  const handleClaimFaucet = () => {
+    saveWalletBalance(walletBalance + 5.0);
+    soundManager.playWeb3Success();
+  };
+
+  // Start Mode Trigger
+  const handleSelectMode = (selectedMode: GameMode) => {
+    soundManager.init();
+    setMode(selectedMode);
+    if (selectedMode === 'WLD_ARENA') {
+      if (!MiniKit.isInstalled() && walletBalance < 1.0) {
+        alert('Saldo insuficiente. Reclama fondos con el botón "+5 Faucet" en el menú.');
+        return;
+      }
+      setGameState('WLD_TX_PENDING');
+    } else {
+      startGame(selectedMode);
+    }
+  };
+
+  // Web3 Confirm Success
+  const handleWeb3TxConfirmed = () => {
+    saveWalletBalance(walletBalance - 1.0); // Deduct 1 WLD entry
+    startGame('WLD_ARENA');
+  };
+
+  const startGame = useCallback((gameMode: GameMode) => {
+    soundManager.init();
+    soundManager.startBgm();
+    setGameState('PLAYING');
+    setStats(initialStats);
+
+    // Destroy existing engine if any
+    if (engineRef.current) {
+      engineRef.current.destroy();
+      engineRef.current = null;
+    }
+
+    // Wait for DOM container
+    setTimeout(() => {
+      if (!canvasContainerRef.current) return;
+
+      const engine = new GameEngine(canvasContainerRef.current, gameMode);
+      engine.setCallbacks(
+        (newStats, newParticipants) => {
+          setStats(newStats);
+          setParticipants(newParticipants);
+        },
+        (won, rank, kills) => {
+          setGameResult({ won, rank, kills });
+          if (won && gameMode === 'WLD_ARENA') {
+            saveWalletBalance(walletBalance + 6.0); // Winner takes 6 WLD!
+          }
+          setGameState(won ? 'VICTORY' : 'GAME_OVER');
+        }
+      );
+      engineRef.current = engine;
+    }, 50);
+  }, [walletBalance]);
+
+  const handleExitToMenu = useCallback(() => {
+    soundManager.startBgm();
+    if (engineRef.current) {
+      engineRef.current.destroy();
+      engineRef.current = null;
+    }
+    setGameState('MENU');
+  }, []);
+
+  const handleRestart = () => {
+    if (mode === 'WLD_ARENA') {
+      if (!MiniKit.isInstalled() && walletBalance < 1.0) {
+        handleExitToMenu();
+        alert('Saldo insuficiente para reingresar a la Arena WLD. Usa el Faucet para recargar.');
+        return;
+      }
+      setGameState('WLD_TX_PENDING');
+    } else {
+      startGame(mode);
+    }
+  };
+
+  // Touch / On-screen Control handlers
+  const handleSteer = useCallback((x: number, y: number) => {
+    if (engineRef.current) {
+      engineRef.current.setSteering(y, x);
+    }
+  }, []);
+
+  const handleFireChange = useCallback((firing: boolean) => {
+    if (engineRef.current) {
+      engineRef.current.setFiring(firing);
+    }
+  }, []);
+
+  const handleBoostChange = useCallback((boosting: boolean) => {
+    if (engineRef.current) {
+      engineRef.current.setBoost(boosting);
+    }
+  }, []);
+
+  const handleBrakeChange = useCallback((braking: boolean) => {
+    if (engineRef.current) {
+      engineRef.current.setBrake(braking);
+    }
+  }, []);
+
+  const handleSpecialManeuver = useCallback((type: 'UTURN' | 'SOMERSAULT' | 'BARREL_ROLL') => {
+    if (engineRef.current) {
+      engineRef.current.triggerSpecialManeuver(type);
+    }
+  }, []);
+
+  // Desktop Keyboard Input Loop
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      keysPressed.current[e.code] = true;
+
+      if (!engineRef.current) return;
+
+      if (e.code === 'KeyE') {
+        engineRef.current.triggerSpecialManeuver('UTURN');
+      } else if (e.code === 'KeyQ') {
+        engineRef.current.triggerSpecialManeuver('SOMERSAULT');
+      } else if (e.code === 'KeyR') {
+        engineRef.current.triggerSpecialManeuver('BARREL_ROLL');
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      keysPressed.current[e.code] = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    // Keyboard poll interval
+    const interval = setInterval(() => {
+      if (!engineRef.current || gameState !== 'PLAYING') return;
+
+      const keys = keysPressed.current;
+      let pitch = 0;
+      let yaw = 0;
+
+      if (keys['KeyW'] || keys['ArrowUp']) pitch += 1;
+      if (keys['KeyS'] || keys['ArrowDown']) pitch -= 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) yaw -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) yaw += 1;
+
+      // Inverted flight pitch convention (push up = dive, pull down = climb)
+      // or standard
+      engineRef.current.setSteering(pitch, yaw);
+
+      const isFiring = !!keys['Space'];
+      engineRef.current.setFiring(isFiring);
+
+      const isBoosting = !!(keys['ShiftLeft'] || keys['ShiftRight']);
+      engineRef.current.setBoost(isBoosting);
+
+      const isBraking = !!(keys['ControlLeft'] || keys['KeyB']);
+      engineRef.current.setBrake(isBraking);
+    }, 1000 / 60);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      clearInterval(interval);
+    };
+  }, [gameState]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (engineRef.current) {
+        engineRef.current.destroy();
+      }
+    };
+  }, []);
+
+  return (
+    <div className="relative w-screen h-screen bg-black overflow-hidden select-none font-rajdhani">
+      {/* 3D Canvas Mount Point */}
+      <div
+        ref={canvasContainerRef}
+        id="game-canvas"
+        className={`absolute inset-0 z-0 ${gameState === 'MENU' ? 'hidden' : 'block'}`}
+      />
+
+      {/* CRT Scanline Overlay */}
+      <div className="absolute inset-0 crt-overlay pointer-events-none z-10 opacity-40" />
+
+      {/* Main Menu */}
+      {gameState === 'MENU' && (
+        <div className="absolute inset-0 z-20">
+          <MainMenu
+            onStartMode={handleSelectMode}
+            walletBalance={walletBalance}
+            onClaimFaucet={handleClaimFaucet}
+          />
+        </div>
+      )}
+
+      {/* Web3 Smart Contract Confirmation Modal */}
+      {gameState === 'WLD_TX_PENDING' && (
+        <Web3Modal
+          onSuccess={handleWeb3TxConfirmed}
+          onCancel={() => setGameState('MENU')}
+          walletBalance={walletBalance}
+        />
+      )}
+
+      {/* In-Game Sci-Fi Arcade HUD Overlay */}
+      {gameState === 'PLAYING' && (
+        <HUD
+          mode={mode}
+          stats={stats}
+          participants={participants}
+          onSteer={handleSteer}
+          onFireChange={handleFireChange}
+          onBoostChange={handleBoostChange}
+          onBrakeChange={handleBrakeChange}
+          onSpecialManeuver={handleSpecialManeuver}
+          onExitToMenu={handleExitToMenu}
+        />
+      )}
+
+      {/* Victory or Defeat Modal */}
+      {(gameState === 'GAME_OVER' || gameState === 'VICTORY') && (
+        <GameOverModal
+          won={gameState === 'VICTORY'}
+          rank={gameResult.rank}
+          kills={gameResult.kills}
+          mode={mode}
+          onRestart={handleRestart}
+          onMainMenu={handleExitToMenu}
+        />
+      )}
+    </div>
+  );
+}

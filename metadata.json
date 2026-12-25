@@ -1,0 +1,7 @@
+{
+  "name": "Star World All-Range Mode 3D - WLD Arena",
+  "description": "Juego de combate aéreo en 3D estilo Star World All-Range Mode con Three.js, controles táctiles y simulación de economía WLD en WorldChain.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
