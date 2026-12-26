@@ -3,7 +3,7 @@
  * Handles real 1.00 WLD entry payment via MiniKit.pay and backend verification
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { MiniKit, Tokens, tokenToDecimals } from '@worldcoin/minikit-js';
+import { MiniKit } from '@worldcoin/minikit-js';
 import { soundManager } from '../game/audio';
 import { ShieldCheck, CheckCircle2, Loader2, ArrowRight, AlertTriangle, RefreshCw } from 'lucide-react';
 import { initWorldIdSDK, WLD_APP_ID } from '../utils/worldId';
@@ -53,8 +53,8 @@ export const Web3Modal: React.FC<Web3ModalProps> = ({ onSuccess, onCancel, walle
         to: to || RECIPIENT_ADDRESS,
         tokens: [
           {
-            symbol: Tokens.WLD,
-            token_amount: tokenToDecimals(1, Tokens.WLD).toString(),
+            symbol: 'WLD' as never,
+            token_amount: '1000000000000000000',
           },
         ],
         description: 'Entrada Arena PvP - Star World 3D (1 WLD)',
