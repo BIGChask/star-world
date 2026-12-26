@@ -1,7 +1,7 @@
 const APP_ID =
   process.env.NEXT_PUBLIC_WLD_APP_ID || 'app_c6d2427dfc745ce26c0a8b431617bc81';
 const RECIPIENT_ADDRESS =
-  process.env.WLD_RECIPIENT_ADDRESS || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
+  process.env.WLD_RECIPIENT_ADDRESS || '0xfB40e86e3c9DB8955f28F941e3b636b92fb0F440';
 const DEV_PORTAL_API_KEY = process.env.DEV_PORTAL_API_KEY || '';
 
 // 1 WLD = 10^18 wei

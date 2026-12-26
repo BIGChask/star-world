@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 const RECIPIENT_ADDRESS =
-  process.env.WLD_RECIPIENT_ADDRESS || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
+  process.env.WLD_RECIPIENT_ADDRESS || '0xfB40e86e3c9DB8955f28F941e3b636b92fb0F440';
 
 export default function handler(req: any, res: any) {
   if (req.method !== 'POST') {

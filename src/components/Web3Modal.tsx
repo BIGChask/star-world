@@ -10,7 +10,7 @@ import { initWorldIdSDK, WLD_APP_ID } from '../utils/worldId';
 
 import { VerifiedPaymentProof } from '../types';
 
-const RECIPIENT_ADDRESS = '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
+const RECIPIENT_ADDRESS = '0xfB40e86e3c9DB8955f28F941e3b636b92fb0F440';
 
 interface Web3ModalProps {
   onSuccess: (proof: VerifiedPaymentProof) => void;

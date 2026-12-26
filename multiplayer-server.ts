@@ -10,8 +10,10 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 const PORT = Number(process.env.PORT || process.env.MP_PORT || 3001);
 const REQUIRED_PLAYERS = 8;
+const POOL_WALLET =
+  process.env.WLD_RECIPIENT_ADDRESS || '0xfB40e86e3c9DB8955f28F941e3b636b92fb0F440';
 const DEV_WALLET =
-  process.env.WLD_RECIPIENT_ADDRESS || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
+  process.env.DEV_WALLET || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
 const APP_ID =
   process.env.NEXT_PUBLIC_WLD_APP_ID || 'app__3d06055cf679e6031c3ea9f1074002c4';
 const DEV_PORTAL_API_KEY = process.env.DEV_PORTAL_API_KEY || '';
@@ -190,7 +192,7 @@ async function verifyPaymentTx(transactionId: string, reference: string): Promis
     if (!res.ok) return false;
     const tx = await res.json();
     if (tx.reference !== reference) return false;
-    if (tx.to && tx.to.toLowerCase() !== DEV_WALLET.toLowerCase()) return false;
+    if (tx.to && tx.to.toLowerCase() !== POOL_WALLET.toLowerCase()) return false;
     if (tx.transaction_status === 'failed') return false;
 
     usedTransactions.add(transactionId);
