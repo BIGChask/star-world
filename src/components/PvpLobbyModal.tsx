@@ -8,6 +8,7 @@ import { PvpMatchConfig, PvpPlayerInfo, VerifiedPaymentProof } from '../types';
 
 interface PvpLobbyModalProps {
   paymentProof: VerifiedPaymentProof;
+  walletAddress: string | null;
   onMatchStart: (config: PvpMatchConfig) => void;
   onCancel: () => void;
 }
@@ -16,6 +17,7 @@ const REQUIRED_PLAYERS = 8;
 
 export const PvpLobbyModal: React.FC<PvpLobbyModalProps> = ({
   paymentProof,
+  walletAddress,
   onMatchStart,
   onCancel,
 }) => {
@@ -49,6 +51,7 @@ export const PvpLobbyModal: React.FC<PvpLobbyModalProps> = ({
           type: 'JOIN_ARENA',
           transactionId: paymentProof.transactionId,
           reference: paymentProof.reference,
+          walletAddress: walletAddress || '',
           playerName: 'Piloto',
         })
       );

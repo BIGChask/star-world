@@ -15,10 +15,14 @@ const DEV_WALLET =
 const APP_ID =
   process.env.NEXT_PUBLIC_WLD_APP_ID || 'app__3d06055cf679e6031c3ea9f1074002c4';
 const DEV_PORTAL_API_KEY = process.env.DEV_PORTAL_API_KEY || '';
+const POOL_PRIVATE_KEY = process.env.POOL_PRIVATE_KEY || '';
 const ARENA_ESCROW_ADDRESS = process.env.ARENA_ESCROW_ADDRESS || '';
 const ORACLE_PRIVATE_KEY = process.env.ORACLE_PRIVATE_KEY || '';
 const WORLD_CHAIN_RPC =
   process.env.WORLD_CHAIN_RPC_URL || 'https://worldchain-mainnet.g.alchemy.com/public';
+const WLD_TOKEN_ADDRESS = '0x2cFc85d8E48F8EAB294be644d9E25C3030863003' as const;
+const WINNER_PRIZE_WEI = BigInt('6000000000000000000'); // 6.00 WLD
+const DEV_FEE_WEI = BigInt('2000000000000000000');      // 2.00 WLD
 
 const worldChain = defineChain({
   id: 480,
@@ -26,6 +30,19 @@ const worldChain = defineChain({
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [WORLD_CHAIN_RPC] } },
 });
+
+const ERC20_TRANSFER_ABI = [
+  {
+    name: 'transfer',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'to', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+] as const;
 
 const ESCROW_ABI = [
   {
@@ -39,6 +56,46 @@ const ESCROW_ABI = [
     outputs: [],
   },
 ] as const;
+
+async function payoutFromPoolWallet(
+  winnerWallet: string
+): Promise<{ prizeTx: string | null; devTx: string | null } | null> {
+  if (!POOL_PRIVATE_KEY || !isAddress(winnerWallet)) return null;
+  try {
+    const key = POOL_PRIVATE_KEY.startsWith('0x')
+      ? (POOL_PRIVATE_KEY as `0x${string}`)
+      : (`0x${POOL_PRIVATE_KEY}` as `0x${string}`);
+    const account = privateKeyToAccount(key);
+    const walletClient = createWalletClient({
+      account,
+      chain: worldChain,
+      transport: viemHttp(WORLD_CHAIN_RPC),
+    });
+
+    const prizeTx = await walletClient.writeContract({
+      address: WLD_TOKEN_ADDRESS,
+      abi: ERC20_TRANSFER_ABI,
+      functionName: 'transfer',
+      args: [winnerWallet, WINNER_PRIZE_WEI],
+    });
+
+    let devTx: string | null = null;
+    if (isAddress(DEV_WALLET)) {
+      devTx = await walletClient.writeContract({
+        address: WLD_TOKEN_ADDRESS,
+        abi: ERC20_TRANSFER_ABI,
+        functionName: 'transfer',
+        args: [DEV_WALLET, DEV_FEE_WEI],
+      });
+    }
+
+    console.log(`[Pool] Paid 6 WLD to ${winnerWallet} (${prizeTx}) and 2 WLD fee to ${DEV_WALLET} (${devTx})`);
+    return { prizeTx, devTx };
+  } catch (err) {
+    console.error('[Pool] Failed to distribute WLD payout:', err);
+    return null;
+  }
+}
 
 async function settleMatchOnChain(matchNumericId: bigint, winnerWallet: string): Promise<string | null> {
   if (!ARENA_ESCROW_ADDRESS || !ORACLE_PRIVATE_KEY) return null;
@@ -174,9 +231,19 @@ async function checkWinner(room: ArenaRoom) {
   if (alive.length <= 1) {
     room.status = 'FINISHED';
     const winner = alive[0] || null;
-    const settlementTx = winner?.walletAddress
-      ? await settleMatchOnChain(room.numericId, winner.walletAddress)
-      : null;
+    let settlementTx: string | null = null;
+    let devFeeTx: string | null = null;
+
+    if (winner?.walletAddress) {
+      if (POOL_PRIVATE_KEY) {
+        const poolRes = await payoutFromPoolWallet(winner.walletAddress);
+        settlementTx = poolRes?.prizeTx || null;
+        devFeeTx = poolRes?.devTx || null;
+      } else {
+        settlementTx = await settleMatchOnChain(room.numericId, winner.walletAddress);
+      }
+    }
+
     broadcast(room, {
       type: 'MATCH_OVER',
       roomId: room.id,
@@ -187,6 +254,7 @@ async function checkWinner(room: ArenaRoom) {
       devFeeWld: 2.0,
       devWallet: DEV_WALLET,
       settlementTx,
+      devFeeTx,
     });
   }
 }

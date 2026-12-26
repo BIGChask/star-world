@@ -311,6 +311,7 @@ export default function App() {
       {gameState === 'PVP_LOBBY' && paymentProof && (
         <PvpLobbyModal
           paymentProof={paymentProof}
+          walletAddress={walletAddress}
           onMatchStart={handlePvpMatchStart}
           onCancel={() => setGameState('MENU')}
         />
