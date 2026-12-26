@@ -8,10 +8,12 @@ import { soundManager } from '../game/audio';
 import { ShieldCheck, CheckCircle2, Loader2, ArrowRight, AlertTriangle, RefreshCw } from 'lucide-react';
 import { initWorldIdSDK, WLD_APP_ID } from '../utils/worldId';
 
+import { VerifiedPaymentProof } from '../types';
+
 const RECIPIENT_ADDRESS = '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
 
 interface Web3ModalProps {
-  onSuccess: () => void;
+  onSuccess: (proof: VerifiedPaymentProof) => void;
   onCancel: () => void;
   walletBalance: number;
 }
@@ -21,6 +23,7 @@ type PaymentStep = 'INITIATING' | 'AWAITING_WALLET' | 'VERIFYING' | 'CONFIRMED' 
 export const Web3Modal: React.FC<Web3ModalProps> = ({ onSuccess, onCancel, walletBalance }) => {
   const [step, setStep] = useState<PaymentStep>('INITIATING');
   const [txHash, setTxHash] = useState<string>('');
+  const [paymentProof, setPaymentProof] = useState<VerifiedPaymentProof | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   const runPaymentFlow = useCallback(async () => {
@@ -81,6 +84,10 @@ export const Web3Modal: React.FC<Web3ModalProps> = ({ onSuccess, onCancel, walle
       }
 
       setTxHash(confirmData.transactionHash || confirmData.transactionId || result.data.transactionId);
+      setPaymentProof({
+        transactionId: confirmData.transactionId || result.data.transactionId,
+        reference: confirmData.reference || result.data.reference || reference,
+      });
       setStep('CONFIRMED');
       soundManager.playWeb3Success();
     } catch (err) {
@@ -258,7 +265,7 @@ export const Web3Modal: React.FC<Web3ModalProps> = ({ onSuccess, onCancel, walle
             </button>
           ) : (
             <button
-              onClick={onSuccess}
+              onClick={() => paymentProof && onSuccess(paymentProof)}
               className="w-full py-3 rounded-lg bg-gradient-to-r from-cyan-500 to-sky-600 text-black font-orbitron font-bold text-sm tracking-wider flex items-center justify-center gap-2 shadow-[0_0_15px_#38bdf8] hover:brightness-110 active:scale-95 transition-all"
             >
               ENTRAR A LA ARENA AHORA <ArrowRight size={18} />

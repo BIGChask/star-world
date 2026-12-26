@@ -10,6 +10,8 @@ import {
   LaserBolt,
   Particle,
   SpecialManeuver,
+  PvpMatchConfig,
+  PvpPlayerInfo,
 } from '../types';
 import {
   createPlayerShip,
@@ -87,9 +89,16 @@ export class GameEngine {
   private onGameOver: ((won: boolean, rank: number, kills: number) => void) | null = null;
   private nextLaserId = 1;
 
-  constructor(container: HTMLElement, mode: GameMode) {
+  // Multiplayer PvP
+  private pvpConfig: PvpMatchConfig | null = null;
+  private netSyncTimer = 0;
+  private lastKillerId: string | null = null;
+  private wsMessageHandler: ((e: MessageEvent) => void) | null = null;
+
+  constructor(container: HTMLElement, mode: GameMode, pvpConfig?: PvpMatchConfig) {
     this.container = container;
     this.mode = mode;
+    this.pvpConfig = pvpConfig || null;
 
     // 1. Scene & Camera
     this.scene = new THREE.Scene();
@@ -113,8 +122,19 @@ export class GameEngine {
 
     // 3. Setup Lights, Skybox, Boundary, World
     this.setupEnvironment();
-    this.setupPlayer();
-    this.setupBots();
+    if (this.pvpConfig) {
+      const me = this.pvpConfig.players.find((p) => p.id === this.pvpConfig?.localPlayerId);
+      const mySlot = me?.slot ?? 0;
+      const angle = (mySlot / 8) * Math.PI * 2;
+      this.playerPos.set(Math.cos(angle) * 150, 10, Math.sin(angle) * 150);
+      this.playerQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -angle + Math.PI / 2);
+      this.setupPlayer(this.pvpConfig.localPlayerId, me?.name ? `${me.name} (Tú)` : 'Jugador (Tú)');
+      this.setupRemotePlayers(this.pvpConfig.players);
+      this.attachMultiplayerListeners();
+    } else {
+      this.setupPlayer();
+      this.setupBots();
+    }
     this.setupAsteroids();
 
     // 4. Handle Window Resize
@@ -162,9 +182,10 @@ export class GameEngine {
     }
   }
 
-  private setupPlayer() {
+  private setupPlayer(playerId = 'player', playerName = 'Jugador (Tú)') {
     this.playerShip = createPlayerShip();
     this.playerShip.position.copy(this.playerPos);
+    this.playerShip.quaternion.copy(this.playerQuat);
     this.scene.add(this.playerShip);
 
     this.playerLeftExhaust = this.playerShip.getObjectByName('left_exhaust') as THREE.Mesh;
@@ -172,8 +193,8 @@ export class GameEngine {
 
     // Add Player Participant to roster
     this.participants.push({
-      id: 'player',
-      name: 'Jugador (Tú)',
+      id: playerId,
+      name: playerName,
       isPlayer: true,
       shields: this.playerShields,
       maxShields: this.maxShields,
@@ -189,6 +210,132 @@ export class GameEngine {
       aiTimer: 0,
       fireCooldown: 0,
     });
+  }
+
+  private setupRemotePlayers(players: PvpPlayerInfo[]) {
+    players.forEach((p, idx) => {
+      if (p.id === this.pvpConfig?.localPlayerId) return;
+      const shipMesh = createEnemyShip(idx);
+      const angle = (p.slot / 8) * Math.PI * 2;
+      shipMesh.position.set(Math.cos(angle) * 150, 10, Math.sin(angle) * 150);
+      shipMesh.rotation.y = -angle + Math.PI / 2;
+      this.scene.add(shipMesh);
+
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(shipMesh.quaternion);
+      this.participants.push({
+        id: p.id,
+        name: p.name,
+        isPlayer: false,
+        shields: 100,
+        maxShields: 100,
+        kills: 0,
+        score: 0,
+        isDead: false,
+        respawnTimer: 0,
+        mesh: shipMesh,
+        velocity: fwd.clone().multiplyScalar(55),
+        targetDirection: fwd.clone(),
+        speed: 55,
+        aiState: 'PATROL',
+        aiTimer: 0,
+        fireCooldown: 0,
+      });
+    });
+  }
+
+  private attachMultiplayerListeners() {
+    if (!this.pvpConfig) return;
+    const { ws, localPlayerId } = this.pvpConfig;
+    this.wsMessageHandler = (event: MessageEvent) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'REMOTE_STATE') {
+          const target = this.participants.find((p) => p.id === msg.playerId);
+          if (target && !target.isPlayer) {
+            if (Array.isArray(msg.pos) && msg.pos.length === 3) {
+              target.mesh.position.set(msg.pos[0], msg.pos[1], msg.pos[2]);
+            }
+            if (Array.isArray(msg.quat) && msg.quat.length === 4) {
+              target.mesh.quaternion.set(msg.quat[0], msg.quat[1], msg.quat[2], msg.quat[3]);
+            }
+            if (typeof msg.shields === 'number') target.shields = msg.shields;
+            if (typeof msg.speed === 'number') target.speed = msg.speed;
+            if (msg.isDead && !target.isDead) {
+              target.isDead = true;
+              target.mesh.visible = false;
+            }
+          }
+        } else if (msg.type === 'REMOTE_LASER') {
+          if (msg.playerId === localPlayerId) return;
+          const mesh = createLaserBoltMesh(false);
+          mesh.position.set(msg.origin[0], msg.origin[1], msg.origin[2]);
+          const vel = new THREE.Vector3(msg.velocity[0], msg.velocity[1], msg.velocity[2]);
+          this.scene.add(mesh);
+          this.lasers.push({
+            id: this.nextLaserId++,
+            mesh,
+            velocity: vel,
+            life: 1.6,
+            isPlayer: false,
+            ownerId: msg.playerId,
+            color: msg.color || 0xef4444,
+          });
+        } else if (msg.type === 'PLAYER_KILLED') {
+          const victim = this.participants.find((p) => p.id === msg.victimId);
+          if (victim && !victim.isDead) {
+            victim.isDead = true;
+            victim.shields = 0;
+            victim.mesh.visible = false;
+            soundManager.playExplosion(true);
+            this.createExplosion(victim.mesh.position, false);
+          }
+          if (msg.killerId === localPlayerId) {
+            this.playerKills++;
+            const me = this.participants.find((p) => p.isPlayer);
+            if (me) {
+              me.kills = this.playerKills;
+              me.score += 100;
+            }
+          } else if (msg.killerId) {
+            const killer = this.participants.find((p) => p.id === msg.killerId);
+            if (killer) {
+              killer.kills++;
+              killer.score += 100;
+            }
+          }
+        } else if (msg.type === 'MATCH_OVER') {
+          const iWon = msg.winnerId === localPlayerId;
+          if (iWon) {
+            soundManager.playWeb3Success();
+            setTimeout(() => {
+              this.onGameOver?.(true, 1, this.playerKills);
+            }, 900);
+          }
+        }
+      } catch {
+        // Ignore malformed packets
+      }
+    };
+    ws.addEventListener('message', this.wsMessageHandler);
+  }
+
+  private syncMultiplayerState(delta: number) {
+    if (!this.pvpConfig || this.pvpConfig.ws.readyState !== WebSocket.OPEN) return;
+    this.netSyncTimer += delta;
+    if (this.netSyncTimer < 0.05) return;
+    this.netSyncTimer = 0;
+
+    const me = this.participants.find((p) => p.isPlayer);
+    this.pvpConfig.ws.send(
+      JSON.stringify({
+        type: 'PLAYER_STATE',
+        pos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
+        quat: [this.playerQuat.x, this.playerQuat.y, this.playerQuat.z, this.playerQuat.w],
+        speed: this.currentSpeed,
+        shields: this.playerShields,
+        isDead: Boolean(me?.isDead),
+      })
+    );
   }
 
   private setupBots() {
@@ -313,7 +460,11 @@ export class GameEngine {
 
     this.updateAsteroids(delta);
     this.updatePlayer(delta);
-    this.updateBots(delta);
+    if (this.pvpConfig) {
+      this.syncMultiplayerState(delta);
+    } else {
+      this.updateBots(delta);
+    }
     this.updateLasers(delta);
     this.updateParticles(delta);
     this.updateCamera(delta);
@@ -490,9 +641,21 @@ export class GameEngine {
         velocity: fwd.clone().multiplyScalar(speed),
         life: 1.6,
         isPlayer: true,
-        ownerId: 'player',
+        ownerId: this.pvpConfig?.localPlayerId || 'player',
         color: 0x38bdf8,
       });
+
+      if (this.pvpConfig && this.pvpConfig.ws.readyState === WebSocket.OPEN) {
+        const vel = fwd.clone().multiplyScalar(speed);
+        this.pvpConfig.ws.send(
+          JSON.stringify({
+            type: 'LASER_FIRE',
+            origin: [spawnPos.x, spawnPos.y, spawnPos.z],
+            velocity: [vel.x, vel.y, vel.z],
+            color: 0xef4444,
+          })
+        );
+      }
     }
   }
 
@@ -631,10 +794,11 @@ export class GameEngine {
             this.createSparks(laserPos, 0xef4444, 12);
             soundManager.playHit();
 
-            // Check if killed by bot
+            // Check if killed by bot or rival
             if (this.playerShields <= 0) {
+              this.lastKillerId = laser.ownerId;
               const bot = this.participants.find((p) => p.id === laser.ownerId);
-              if (bot) {
+              if (bot && !this.pvpConfig) {
                 bot.kills++;
                 bot.score += 100;
               }
@@ -646,17 +810,19 @@ export class GameEngine {
         }
       }
 
-      // Laser vs Bots
+      // Laser vs Bots / Remote Players
       for (const bot of this.participants) {
         if (bot.isPlayer || bot.isDead || laser.ownerId === bot.id) continue;
 
         if (laserPos.distanceTo(bot.mesh.position) < 4.2) {
-          bot.shields -= laser.isPlayer ? 35 : 25;
           this.createSparks(laserPos, laser.color, 10);
           soundManager.playHit();
 
-          if (bot.shields <= 0) {
-            this.destroyBot(bot, laser.isPlayer);
+          if (!this.pvpConfig) {
+            bot.shields -= laser.isPlayer ? 35 : 25;
+            if (bot.shields <= 0) {
+              this.destroyBot(bot, laser.isPlayer);
+            }
           }
 
           this.scene.remove(laser.mesh);
@@ -704,6 +870,15 @@ export class GameEngine {
     const playerP = this.participants.find((p) => p.isPlayer);
     if (playerP) {
       playerP.isDead = true;
+    }
+
+    if (this.pvpConfig && this.pvpConfig.ws.readyState === WebSocket.OPEN) {
+      this.pvpConfig.ws.send(
+        JSON.stringify({
+          type: 'PLAYER_ELIMINATED',
+          killerId: this.lastKillerId,
+        })
+      );
     }
 
     // Determine final rank
@@ -919,6 +1094,14 @@ export class GameEngine {
 
   public destroy() {
     this.isDestroyed = true;
+    if (this.pvpConfig) {
+      if (this.wsMessageHandler) {
+        this.pvpConfig.ws.removeEventListener('message', this.wsMessageHandler);
+      }
+      if (this.pvpConfig.ws.readyState === WebSocket.OPEN) {
+        this.pvpConfig.ws.close();
+      }
+    }
     soundManager.stopBoundaryAlarm();
     if (this.animFrameId !== null) {
       cancelAnimationFrame(this.animFrameId);

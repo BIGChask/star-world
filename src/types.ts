@@ -5,7 +5,24 @@ import * as THREE from 'three';
 
 export type GameMode = 'TRAINING' | 'WLD_ARENA';
 
-export type GameState = 'MENU' | 'WLD_TX_PENDING' | 'PLAYING' | 'GAME_OVER' | 'VICTORY';
+export type GameState = 'MENU' | 'WLD_TX_PENDING' | 'PVP_LOBBY' | 'PLAYING' | 'GAME_OVER' | 'VICTORY';
+
+export interface VerifiedPaymentProof {
+  transactionId: string;
+  reference: string;
+}
+
+export interface PvpPlayerInfo {
+  id: string;
+  slot: number;
+  name: string;
+}
+
+export interface PvpMatchConfig {
+  ws: WebSocket;
+  localPlayerId: string;
+  players: PvpPlayerInfo[];
+}
 
 export type SpecialManeuver = 'NONE' | 'UTURN' | 'SOMERSAULT' | 'BARREL_ROLL';
 

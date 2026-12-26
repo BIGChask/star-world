@@ -3,11 +3,12 @@
  * WebGL Three.js aerial dogfight combat with WorldChain Web3 simulation
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { GameMode, GameState, PlayerStats, ShipParticipant } from './types';
+import { GameMode, GameState, PlayerStats, PvpMatchConfig, ShipParticipant, VerifiedPaymentProof } from './types';
 import { GameEngine } from './game/GameEngine';
 import { MainMenu } from './components/MainMenu';
 import { HUD } from './components/HUD';
 import { Web3Modal } from './components/Web3Modal';
+import { PvpLobbyModal } from './components/PvpLobbyModal';
 import { GameOverModal } from './components/GameOverModal';
 import { soundManager } from './game/audio';
 import { MiniKit } from '@worldcoin/minikit-js';
@@ -38,6 +39,7 @@ export default function App() {
     rank: 1,
     kills: 0,
   });
+  const [paymentProof, setPaymentProof] = useState<VerifiedPaymentProof | null>(null);
 
   // WorldChain WLD Wallet Balance
   const [walletBalance, setWalletBalance] = useState<number>(() => {
@@ -77,13 +79,20 @@ export default function App() {
     }
   };
 
-  // Web3 Confirm Success
-  const handleWeb3TxConfirmed = () => {
-    saveWalletBalance(walletBalance - 1.0); // Deduct 1 WLD entry
-    startGame('WLD_ARENA');
+  // Web3 Confirm Success -> Enter strict 8-human PvP Lobby
+  const handleWeb3TxConfirmed = (proof: VerifiedPaymentProof) => {
+    if (!MiniKit.isInstalled()) {
+      saveWalletBalance(walletBalance - 1.0);
+    }
+    setPaymentProof(proof);
+    setGameState('PVP_LOBBY');
   };
 
-  const startGame = useCallback((gameMode: GameMode) => {
+  const handlePvpMatchStart = useCallback((pvpConfig: PvpMatchConfig) => {
+    startGame('WLD_ARENA', pvpConfig);
+  }, []);
+
+  const startGame = useCallback((gameMode: GameMode, pvpConfig?: PvpMatchConfig) => {
     soundManager.init();
     soundManager.startBgm();
     setGameState('PLAYING');
@@ -99,7 +108,7 @@ export default function App() {
     setTimeout(() => {
       if (!canvasContainerRef.current) return;
 
-      const engine = new GameEngine(canvasContainerRef.current, gameMode);
+      const engine = new GameEngine(canvasContainerRef.current, gameMode, pvpConfig);
       engine.setCallbacks(
         (newStats, newParticipants) => {
           setStats(newStats);
@@ -265,6 +274,15 @@ export default function App() {
           onSuccess={handleWeb3TxConfirmed}
           onCancel={() => setGameState('MENU')}
           walletBalance={walletBalance}
+        />
+      )}
+
+      {/* Strict 8-Human PvP Waiting Lobby */}
+      {gameState === 'PVP_LOBBY' && paymentProof && (
+        <PvpLobbyModal
+          paymentProof={paymentProof}
+          onMatchStart={handlePvpMatchStart}
+          onCancel={() => setGameState('MENU')}
         />
       )}
 
