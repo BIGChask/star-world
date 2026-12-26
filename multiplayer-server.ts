@@ -5,6 +5,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { createWalletClient, defineChain, http as viemHttp, isAddress } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 
 const PORT = Number(process.env.PORT || process.env.MP_PORT || 3001);
 const REQUIRED_PLAYERS = 8;
@@ -13,6 +15,59 @@ const DEV_WALLET =
 const APP_ID =
   process.env.NEXT_PUBLIC_WLD_APP_ID || 'app__3d06055cf679e6031c3ea9f1074002c4';
 const DEV_PORTAL_API_KEY = process.env.DEV_PORTAL_API_KEY || '';
+const ARENA_ESCROW_ADDRESS = process.env.ARENA_ESCROW_ADDRESS || '';
+const ORACLE_PRIVATE_KEY = process.env.ORACLE_PRIVATE_KEY || '';
+const WORLD_CHAIN_RPC =
+  process.env.WORLD_CHAIN_RPC_URL || 'https://worldchain-mainnet.g.alchemy.com/public';
+
+const worldChain = defineChain({
+  id: 480,
+  name: 'World Chain',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: [WORLD_CHAIN_RPC] } },
+});
+
+const ESCROW_ABI = [
+  {
+    name: 'settleMatch',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'matchId', type: 'uint256' },
+      { name: 'winner', type: 'address' },
+    ],
+    outputs: [],
+  },
+] as const;
+
+async function settleMatchOnChain(matchNumericId: bigint, winnerWallet: string): Promise<string | null> {
+  if (!ARENA_ESCROW_ADDRESS || !ORACLE_PRIVATE_KEY) return null;
+  if (!isAddress(ARENA_ESCROW_ADDRESS) || !isAddress(winnerWallet)) return null;
+
+  try {
+    const key = ORACLE_PRIVATE_KEY.startsWith('0x')
+      ? (ORACLE_PRIVATE_KEY as `0x${string}`)
+      : (`0x${ORACLE_PRIVATE_KEY}` as `0x${string}`);
+    const account = privateKeyToAccount(key);
+    const walletClient = createWalletClient({
+      account,
+      chain: worldChain,
+      transport: viemHttp(WORLD_CHAIN_RPC),
+    });
+
+    const hash = await walletClient.writeContract({
+      address: ARENA_ESCROW_ADDRESS,
+      abi: ESCROW_ABI,
+      functionName: 'settleMatch',
+      args: [matchNumericId, winnerWallet],
+    });
+    console.log(`[Escrow] Settled match ${matchNumericId} -> winner ${winnerWallet} (tx: ${hash})`);
+    return hash;
+  } catch (err) {
+    console.error('[Escrow] Failed to settle match on-chain:', err);
+    return null;
+  }
+}
 
 interface PlayerConn {
   id: string;
@@ -28,6 +83,7 @@ interface PlayerConn {
 
 interface ArenaRoom {
   id: string;
+  numericId: bigint;
   status: 'WAITING' | 'PLAYING' | 'FINISHED';
   players: Map<string, PlayerConn>;
   createdAt: number;
@@ -43,8 +99,10 @@ function getOrCreateWaitingRoom(): ArenaRoom {
     }
   }
   const id = `arena_${crypto.randomUUID().slice(0, 8)}`;
+  const numericId = BigInt(Date.now());
   const room: ArenaRoom = {
     id,
+    numericId,
     status: 'WAITING',
     players: new Map(),
     createdAt: Date.now(),
@@ -110,12 +168,15 @@ function broadcastLobby(room: ArenaRoom) {
   });
 }
 
-function checkWinner(room: ArenaRoom) {
+async function checkWinner(room: ArenaRoom) {
   if (room.status !== 'PLAYING') return;
   const alive = Array.from(room.players.values()).filter((p) => !p.isDead);
   if (alive.length <= 1) {
     room.status = 'FINISHED';
     const winner = alive[0] || null;
+    const settlementTx = winner?.walletAddress
+      ? await settleMatchOnChain(room.numericId, winner.walletAddress)
+      : null;
     broadcast(room, {
       type: 'MATCH_OVER',
       roomId: room.id,
@@ -125,6 +186,7 @@ function checkWinner(room: ArenaRoom) {
       prizeWld: 6.0,
       devFeeWld: 2.0,
       devWallet: DEV_WALLET,
+      settlementTx,
     });
   }
 }
