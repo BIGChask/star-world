@@ -41,11 +41,12 @@ export default function App() {
   });
   const [paymentProof, setPaymentProof] = useState<VerifiedPaymentProof | null>(null);
 
-  // WorldChain WLD Wallet Balance
-  const [walletBalance, setWalletBalance] = useState<number>(() => {
-    const saved = localStorage.getItem('wld_wallet_balance');
-    return saved ? parseFloat(saved) : 10.0;
+  // WorldChain WLD Wallet (real balance from World Chain via MiniKit)
+  const [walletAddress, setWalletAddress] = useState<string | null>(() => {
+    return localStorage.getItem('wld_wallet_address') || null;
   });
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [isConnectingWallet, setIsConnectingWallet] = useState<boolean>(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -53,26 +54,58 @@ export default function App() {
   // Keyboard input tracking
   const keysPressed = useRef<{ [key: string]: boolean }>({});
 
-  const saveWalletBalance = (newBal: number) => {
-    const rounded = Math.round(newBal * 100) / 100;
-    setWalletBalance(rounded);
-    localStorage.setItem('wld_wallet_balance', rounded.toString());
-  };
+  const fetchRealWldBalance = useCallback(async (address: string) => {
+    try {
+      const res = await fetch(`/api/wld-balance?address=${encodeURIComponent(address)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data.balance === 'number') {
+        setWalletBalance(data.balance);
+      }
+    } catch {
+      // Ignore transient RPC errors
+    }
+  }, []);
 
-  const handleClaimFaucet = () => {
-    saveWalletBalance(walletBalance + 5.0);
-    soundManager.playWeb3Success();
-  };
+  useEffect(() => {
+    const miniKitUserAddr = (MiniKit as unknown as { user?: { walletAddress?: string } }).user
+      ?.walletAddress;
+    const addr = miniKitUserAddr || walletAddress;
+    if (addr) {
+      setWalletAddress(addr);
+      fetchRealWldBalance(addr);
+    }
+  }, [walletAddress, fetchRealWldBalance]);
+
+  const handleConnectWallet = useCallback(async () => {
+    if (!MiniKit.isInstalled()) {
+      alert('Abre esta Mini App dentro de World App para ver tu saldo real de WLD.');
+      return;
+    }
+    setIsConnectingWallet(true);
+    try {
+      const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const res = await MiniKit.walletAuth({
+        nonce,
+        statement: 'Conectar tu wallet para ver tu saldo real de WLD en STAR WORLD',
+      });
+      if (res.executedWith === 'minikit' && res.data?.address) {
+        setWalletAddress(res.data.address);
+        localStorage.setItem('wld_wallet_address', res.data.address);
+        await fetchRealWldBalance(res.data.address);
+      }
+    } catch {
+      // User cancelled wallet auth
+    } finally {
+      setIsConnectingWallet(false);
+    }
+  }, [fetchRealWldBalance]);
 
   // Start Mode Trigger
   const handleSelectMode = (selectedMode: GameMode) => {
     soundManager.init();
     setMode(selectedMode);
     if (selectedMode === 'WLD_ARENA') {
-      if (!MiniKit.isInstalled() && walletBalance < 1.0) {
-        alert('Saldo insuficiente. Reclama fondos con el botón "+5 Faucet" en el menú.');
-        return;
-      }
       setGameState('WLD_TX_PENDING');
     } else {
       startGame(selectedMode);
@@ -81,8 +114,8 @@ export default function App() {
 
   // Web3 Confirm Success -> Enter strict 8-human PvP Lobby
   const handleWeb3TxConfirmed = (proof: VerifiedPaymentProof) => {
-    if (!MiniKit.isInstalled()) {
-      saveWalletBalance(walletBalance - 1.0);
+    if (walletAddress) {
+      fetchRealWldBalance(walletAddress);
     }
     setPaymentProof(proof);
     setGameState('PVP_LOBBY');
@@ -116,15 +149,15 @@ export default function App() {
         },
         (won, rank, kills) => {
           setGameResult({ won, rank, kills });
-          if (won && gameMode === 'WLD_ARENA') {
-            saveWalletBalance(walletBalance + 6.0); // Winner takes 6 WLD!
+          if (walletAddress) {
+            fetchRealWldBalance(walletAddress);
           }
           setGameState(won ? 'VICTORY' : 'GAME_OVER');
         }
       );
       engineRef.current = engine;
     }, 50);
-  }, [walletBalance]);
+  }, [walletAddress, fetchRealWldBalance]);
 
   const handleExitToMenu = useCallback(() => {
     soundManager.startBgm();
@@ -137,11 +170,6 @@ export default function App() {
 
   const handleRestart = () => {
     if (mode === 'WLD_ARENA') {
-      if (!MiniKit.isInstalled() && walletBalance < 1.0) {
-        handleExitToMenu();
-        alert('Saldo insuficiente para reingresar a la Arena WLD. Usa el Faucet para recargar.');
-        return;
-      }
       setGameState('WLD_TX_PENDING');
     } else {
       startGame(mode);
@@ -263,7 +291,9 @@ export default function App() {
           <MainMenu
             onStartMode={handleSelectMode}
             walletBalance={walletBalance}
-            onClaimFaucet={handleClaimFaucet}
+            walletAddress={walletAddress}
+            isConnectingWallet={isConnectingWallet}
+            onConnectWallet={handleConnectWallet}
           />
         </div>
       )}
@@ -273,7 +303,7 @@ export default function App() {
         <Web3Modal
           onSuccess={handleWeb3TxConfirmed}
           onCancel={() => setGameState('MENU')}
-          walletBalance={walletBalance}
+          walletBalance={walletBalance ?? 0}
         />
       )}
 

@@ -14,22 +14,23 @@ import {
   VolumeX,
   Music,
   ExternalLink,
-  ShieldCheck,
 } from 'lucide-react';
 import { soundManager } from '../game/audio';
-import { WLD_APP_ID } from '../utils/worldId';
-
 
 interface MainMenuProps {
   onStartMode: (mode: GameMode) => void;
-  walletBalance: number;
-  onClaimFaucet: () => void;
+  walletBalance: number | null;
+  walletAddress: string | null;
+  isConnectingWallet: boolean;
+  onConnectWallet: () => void;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
   onStartMode,
   walletBalance,
-  onClaimFaucet,
+  walletAddress,
+  isConnectingWallet,
+  onConnectWallet,
 }) => {
   const [showHelp, setShowHelp] = useState(false);
   const [isMuted, setIsMuted] = useState(soundManager.getIsMuted());
@@ -65,40 +66,37 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Top Header Bar: WorldChain Wallet & Sound */}
       <div className="relative z-10 w-full max-w-5xl flex items-center justify-between">
-        {/* WorldChain Wallet & World ID Status */}
+        {/* WorldChain Wallet */}
         <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2.5 bg-slate-900/80 border border-cyan-500/30 rounded-xl px-3.5 py-2 backdrop-blur-md shadow-[0_0_15px_rgba(6,182,212,0.2)]">
+          <button
+            type="button"
+            onClick={onConnectWallet}
+            disabled={isConnectingWallet}
+            className="flex items-center gap-2.5 bg-slate-900/80 hover:bg-slate-800/90 border border-cyan-500/30 rounded-xl px-3.5 py-2 backdrop-blur-md shadow-[0_0_15px_rgba(6,182,212,0.2)] transition-colors cursor-pointer text-left"
+          >
             <div className="w-8 h-8 rounded-lg bg-cyan-950 border border-cyan-400/80 flex items-center justify-center text-cyan-300">
               <Coins size={18} />
             </div>
             <div className="leading-tight">
               <div className="text-[11px] font-rajdhani text-slate-400 flex items-center gap-1.5">
                 <span>WorldChain Wallet</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    walletAddress ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
               </div>
               <div className="text-sm font-orbitron font-bold text-white flex items-center gap-2">
-                <span className="text-cyan-400">{walletBalance.toFixed(2)} WLD</span>
+                {isConnectingWallet ? (
+                  <span className="text-cyan-300 text-xs">Conectando...</span>
+                ) : walletBalance !== null ? (
+                  <span className="text-cyan-400">{walletBalance.toFixed(2)} WLD</span>
+                ) : (
+                  <span className="text-cyan-300 text-xs">Conectar Wallet</span>
+                )}
               </div>
             </div>
-          </div>
-
-          <div
-            className="hidden sm:flex items-center gap-2 bg-slate-900/80 border border-emerald-500/30 rounded-xl px-3 py-2 backdrop-blur-md shadow-[0_0_15px_rgba(16,185,129,0.15)]"
-            title={`World ID SDK App ID: ${WLD_APP_ID}`}
-          >
-            <div className="w-7 h-7 rounded-lg bg-emerald-950 border border-emerald-400/80 flex items-center justify-center text-emerald-400">
-              <ShieldCheck size={16} />
-            </div>
-            <div className="leading-tight">
-              <div className="text-[10px] font-rajdhani text-emerald-400 font-semibold flex items-center gap-1">
-                <span>World ID SDK</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              </div>
-              <div className="text-[11px] font-mono text-slate-300 truncate max-w-[120px]">
-                {WLD_APP_ID ? `${WLD_APP_ID.slice(0, 10)}...` : 'Activo'}
-              </div>
-            </div>
-          </div>
+          </button>
         </div>
 
         {/* Action Controls: Sound & Help */}
