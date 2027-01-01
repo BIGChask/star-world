@@ -11,7 +11,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 const PORT = Number(process.env.PORT || process.env.MP_PORT || 3001);
 const REQUIRED_PLAYERS = 8;
 const POOL_WALLET =
-  process.env.WLD_RECIPIENT_ADDRESS || '0xfB40e86e3c9DB8955f28F941e3b636b92fb0F440';
+  process.env.WLD_RECIPIENT_ADDRESS || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
 const DEV_WALLET =
   process.env.DEV_WALLET || '0x80ced0841852c5f7766a039b12f609b7cf23a7e0';
 const APP_ID =
